@@ -4,6 +4,8 @@ repeats: 1
 profile_velocity: 30
 gripper_current: 30
 setup:
+- move: home
+- move: sq_lift
 - move: sq_cup
 steps:
 - rezero
@@ -43,6 +45,8 @@ steps:
 - wait: 3.0
 teardown:
 - gripper: open
+- move: sq_lift
+- move: home
 squeeze_rad: 0.6
 max_close_travel_rad: 1.7
 move_timeout_s: 15.0

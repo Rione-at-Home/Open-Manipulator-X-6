@@ -10,14 +10,14 @@ poses:
     - wrist_rotate
     - gripper
     positions:
-    - -0.21169
-    - -2.06014
-    - 0.68876
-    - 2.47891
-    - 0.02148
-    - 1.50944
+    - -0.1488
+    - -2.07241
+    - 0.12732
+    - 2.79645
+    - -0.10431
+    - 1.5033
     - -2.82099
-    saved: '2026-11-11T19:09:18'
+    saved: '2026-11-14T19:28:24'
   pre_grasp:
     names:
     - joint1
@@ -156,4 +156,40 @@ poses:
     - 1.69658
     - -0.73784
     saved: '2026-11-13T14:30:08'
+  sq_bottle:
+    names:
+    - joint1
+    - joint2
+    - joint3
+    - joint4
+    - joint5
+    - wrist_rotate
+    - gripper
+    positions:
+    - -0.34054
+    - -0.49548
+    - -0.96487
+    - 2.63845
+    - -0.22089
+    - 1.49103
+    - -3.05722
+    saved: '2026-11-14T19:25:55'
+  sq_lift:
+    names:
+    - joint1
+    - joint2
+    - joint3
+    - joint4
+    - joint5
+    - wrist_rotate
+    - gripper
+    positions:
+    - -0.40957
+    - -0.92499
+    - -0.59058
+    - 2.0586
+    - -0.27612
+    - 1.4895
+    - -3.03575
+    saved: '2026-11-14T19:27:32'
 gripper_open: -2.74736

@@ -192,4 +192,40 @@ poses:
     - 1.4895
     - -3.03575
     saved: '2026-11-14T19:27:32'
+  sq_sponge:
+    names:
+    - joint1
+    - joint2
+    - joint3
+    - joint4
+    - joint5
+    - wrist_rotate
+    - gripper
+    positions:
+    - -0.21476
+    - -1.04311
+    - 0.24237
+    - 2.23808
+    - -0.0905
+    - 1.49103
+    - -3.05722
+    saved: '2026-11-14T19:47:16'
+  sq_cup:
+    names:
+    - joint1
+    - joint2
+    - joint3
+    - joint4
+    - joint5
+    - wrist_rotate
+    - gripper
+    positions:
+    - -0.6274
+    - -0.60132
+    - 1.05384
+    - 0.59672
+    - 0.0813
+    - 1.65517
+    - -3.03728
+    saved: '2026-11-14T19:52:37'
 gripper_open: -2.74736

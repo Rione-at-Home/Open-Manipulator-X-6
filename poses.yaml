@@ -184,14 +184,14 @@ poses:
     - wrist_rotate
     - gripper
     positions:
-    - -0.40957
-    - -0.92499
-    - -0.59058
-    - 2.0586
-    - -0.27612
+    - -0.05829
+    - -1.0155
+    - -0.42031
+    - 2.08008
+    - -0.11812
     - 1.4895
-    - -3.03575
-    saved: '2026-11-14T19:27:32'
+    - -3.03728
+    saved: '2026-12-14T17:21:39'
   sq_sponge:
     names:
     - joint1
@@ -300,4 +300,40 @@ poses:
     - 1.4895
     - -3.03728
     saved: '2026-12-12T20:45:20'
+  sq_loadcell:
+    names:
+    - joint1
+    - joint2
+    - joint3
+    - joint4
+    - joint5
+    - wrist_rotate
+    - gripper
+    positions:
+    - -0.30833
+    - -1.15662
+    - 0.25924
+    - 2.46511
+    - -0.12885
+    - 1.49103
+    - -3.05722
+    saved: '2026-12-14T16:05:31'
+  sq_cup_paper:
+    names:
+    - joint1
+    - joint2
+    - joint3
+    - joint4
+    - joint5
+    - wrist_rotate
+    - gripper
+    positions:
+    - -0.05216
+    - -0.99862
+    - 1.08606
+    - 0.77926
+    - -0.06289
+    - 1.4941
+    - -3.03882
+    saved: '2026-12-14T17:25:54'
 gripper_open: -2.74736

@@ -13,12 +13,11 @@ What it does
   3. Release: opens the jaw in small steps (--open-step rad, about 1.5 mm) and asks again,
      until both pads are out of contact; then opens fully.
 
-Answers at each prompt
-  <number>   across width in mm (e.g. 46.2)
-  Enter      skip this measurement
-  d          note "cup visibly deformed here" (then you are asked for the width again)
-  q          (squeeze phase) stop squeezing and go to release
-  o          (release phase) open fully now
+Prompts at each squeeze step
+  Across width (mm)?   <number> (e.g. 46.2), Enter to skip, q to stop squeezing now
+  Cup state?           Enter = no change, d = first visible deformation, c = clear collapse
+                       (after "c" it measures 2 more steps, then releases by itself)
+Release steps: across width, or o to open fully.
 
 Every step is saved to ~/flexigrasp_logs/<stamp>_<label>_steps_manual.csv and published as JSON on
 /expB/step, so it is also in the bag. Ctrl-C at any time opens the gripper.
@@ -211,15 +210,20 @@ def main():
             print("   WARNING: not both pads in contact (the cup may be off-centre).")
 
         # 2. squeeze
+        after_collapse = None          # steps still to measure after a collapse
         while True:
             show("squeeze", step, cap)
-            t0 = time.monotonic(); note = ""
-            kind, val = ask("   Across width (mm)? [Enter skip, d deformed, q stop squeezing] ", ("d", "q"))
-            if kind == "d":
-                note = "deformed"
-                kind, val = ask("   Across width (mm)? [Enter skip] ", ())
+            t0 = time.monotonic()
+            kind, val = ask("   Across width (mm)? [Enter skip, q stop squeezing] ", ("q",))
+            state, _ = ask("   Cup state? [Enter no change, d first deformation, c clear collapse] ", ("d", "c"))
+            note = {"d": "deformed", "c": "collapse"}.get(state, "")
             record("squeeze", step, cap, val if kind == "width" else None, note, time.monotonic() - t0)
-            if kind == "q" or cap + a.cap_step > a.cap_max:
+            if state == "c" and after_collapse is None:
+                after_collapse = 2
+                print("   Collapse noted: 2 more steps, then release.")
+            elif after_collapse is not None:
+                after_collapse -= 1
+            if kind == "q" or after_collapse == 0 or cap + a.cap_step > a.cap_max:
                 break
             cap += a.cap_step; step += 1
             node.set_cap(cap)
@@ -232,12 +236,9 @@ def main():
             node.command_gripper(target)
             node.settle(min_s=1.5, max_s=4.0)
             show("release", rstep, cap)
-            t0 = time.monotonic(); note = ""
-            kind, val = ask("   Across width (mm)? [Enter skip, d deformed, o open fully] ", ("d", "o"))
-            if kind == "d":
-                note = "deformed"
-                kind, val = ask("   Across width (mm)? [Enter skip] ", ())
-            record("release", rstep, cap, val if kind == "width" else None, note, time.monotonic() - t0)
+            t0 = time.monotonic()
+            kind, val = ask("   Across width (mm)? [Enter skip, o open fully] ", ("o",))
+            record("release", rstep, cap, val if kind == "width" else None, "", time.monotonic() - t0)
             pads = node.pad_state()
             if kind == "o" or target <= OPEN_RAD or (pads["left"][0] is False and pads["right"][0] is False):
                 break

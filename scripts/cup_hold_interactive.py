@@ -2,9 +2,9 @@
 """
 Experiment B, part 2: safe hold. One cup, one current cap: close, lift, hold, lower, release.
 
-Before running: the arm is at sq_cup_paper (teach pendant: Move To, then close the pendant),
-gripper open, weighted cup in place, pads and arm driver running, and a pose sq_cup_paper_lift
-(a few cm straight above sq_cup_paper) saved in poses.yaml.
+Before running: pads and arm driver running, teach pendant closed, poses sq_cup_paper and
+sq_cup_paper_lift (a few cm straight above it) saved in poses.yaml. The script first moves the arm to the
+start pose with the gripper open, then asks you to place the cup.
 
 What it does
   1. Re-zeros the pads, sets the cap and closes the gripper straight at that cap (no stepping:
@@ -12,14 +12,14 @@ What it does
      Logs the jaw gap when both pads first touch and after settling (compression).
      If no pad touches, the gripper stalled before the cup: it opens and stops.
   2. Asks for the ACROSS width while gripped (optional).
-  3. Lifts to the lift pose (arm joints only, the gripper keeps squeezing at the cap),
-     holds --hold-s seconds, then asks whether the cup held, slipped or dropped.
-  4. Lowers back to the start pose, opens, and asks for the across and along widths after release.
+  3. Sets a slow profile velocity (--lift-velocity), lifts to the lift pose (arm joints only, the gripper
+     keeps squeezing at the cap), holds --hold-s seconds, then asks whether the cup held, slipped or dropped.
+  4. Lowers back to the start pose, opens, restores --normal-velocity and asks for the widths after release.
 
 One summary row goes to ~/flexigrasp_logs/<stamp>_<label>_hold.csv; every phase is also published as
 JSON on /expB/step so it is in the bag. Ctrl-C at any time opens the gripper.
 
-Run:  python3 cup_hold_interactive.py --label cuphold_10a --cap 10
+Run:  python3 cup_hold_interactive.py --label cuphold_up15a --cap 15 --setup upright
 """
 import argparse
 import csv
@@ -36,7 +36,7 @@ from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import JointState
-from std_msgs.msg import Int16, String
+from std_msgs.msg import Int16, Int32, String
 from std_srvs.srv import Trigger
 
 try:
@@ -85,6 +85,7 @@ class CupHold(Node):
                                          lambda m, s=side: self.on_pad(s, m), qos_profile_sensor_data)
         self.pub_cmd = self.create_publisher(JointState, "/arm_command", 10)
         self.pub_cap = self.create_publisher(Int16, "/arm_gripper_current", 10)
+        self.pub_vel = self.create_publisher(Int32, "/arm_profile_velocity", 10)
         self.pub_step = self.create_publisher(String, "/expB/step", 10)
         self.rezero = self.create_client(Trigger, "/flexigrasp/rezero_all")
         self.arm = None           # current arm joint targets
@@ -119,6 +120,10 @@ class CupHold(Node):
         msg.name = list(self.arm) + [GRIPPER]
         msg.position = [self.arm[n] for n in self.arm] + [float(self.grip_target)]
         self.pub_cmd.publish(msg)
+
+    def set_velocity(self, v):
+        self.pub_vel.publish(Int32(data=int(v)))
+        time.sleep(0.3)
 
     def set_cap(self, cap):
         self.pub_cap.publish(Int16(data=int(cap)))
@@ -157,16 +162,26 @@ class CupHold(Node):
                 last, t_last = now, time.monotonic()
         return contact_gap
 
-    def move_arm(self, targets, tol=0.03, timeout=15.0):
-        """Move the arm joints (gripper target unchanged); True once every joint is within tol."""
+    def move_arm(self, targets, tol=0.03, timeout=20.0):
+        """Move the arm joints (gripper target unchanged). Returns once every joint is within tol, or once the
+        arm has stopped moving after at least 1 s (gravity can leave a small steady error)."""
         self.arm.update(targets)
         self.send()
         t0 = time.monotonic()
+        last = {n: self.pos.get(n, 0.0) for n in targets}
+        t_last = t0
         while time.monotonic() - t0 < timeout:
+            time.sleep(0.05)
             if all(abs(self.pos.get(n, 1e9) - v) < tol for n, v in targets.items()):
                 time.sleep(0.5)
                 return True
-            time.sleep(0.05)
+            if time.monotonic() - t_last >= 0.5:
+                now = {n: self.pos.get(n, 0.0) for n in targets}
+                if time.monotonic() - t0 >= 1.0 and all(abs(now[n] - last[n]) < 0.003 for n in targets):
+                    err = max(abs(now[n] - targets[n]) for n in targets)
+                    print(f"   (arm stopped {err:.3f} rad from the pose)")
+                    return True
+                last, t_last = now, time.monotonic()
         return False
 
 
@@ -189,7 +204,11 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--label", required=True, help="e.g. cuphold_10a")
     ap.add_argument("--cap", type=int, required=True, help="hold cap: 10, 15 or 20")
+    ap.add_argument("--start-pose", default="sq_cup_paper")
     ap.add_argument("--lift-pose", default="sq_cup_paper_lift")
+    ap.add_argument("--lift-velocity", type=int, default=10, help="profile velocity for lift and lower (driver default 40)")
+    ap.add_argument("--normal-velocity", type=int, default=40, help="restored at the end")
+    ap.add_argument("--setup", default="inverted", help="logged, e.g. inverted or upright")
     ap.add_argument("--poses-file", default="~/Open-Manipulator-X-6/poses.yaml")
     ap.add_argument("--hold-s", type=float, default=5.0)
     ap.add_argument("--payload-g", type=float, default=22.5, help="5 x 10-yen coins = 22.5 g")
@@ -197,6 +216,7 @@ def main():
                     help="rad beyond the start for the closing target (1.6 from fully open = ~15 mm gap)")
     a = ap.parse_args()
 
+    start_pose = load_pose(a.poses_file, a.start_pose)
     lift = load_pose(a.poses_file, a.lift_pose)
 
     rclpy.init()
@@ -209,7 +229,7 @@ def main():
     logdir = os.path.expanduser("~/flexigrasp_logs")
     os.makedirs(logdir, exist_ok=True)
     path = os.path.join(logdir, f"{datetime.now():%Y%m%d_%H%M%S}_{a.label}_hold.csv")
-    row = dict(label=a.label, cap=a.cap, cap_force_N=round(N_PER_A * A_PER_CAP * a.cap, 2),
+    row = dict(label=a.label, setup=a.setup, lift_velocity=a.lift_velocity, cap=a.cap, cap_force_N=round(N_PER_A * A_PER_CAP * a.cap, 2),
                payload_g=a.payload_g, outcome="", peak_current_A="", force_est_N="",
                gap_contact_mm="", gap_gripped_mm="", compression_mm="",
                left_total="", right_total="", pads_per_N="",
@@ -235,16 +255,22 @@ def main():
 
     try:
         node.wait_for_state()
-        start = dict(node.arm)
-        far = {n: v - start[n] for n, v in lift.items() if n in start and abs(v - start[n]) > 0.5}
         print(f"Logging to {path}")
-        print(f"Cap {a.cap} (~{row['cap_force_N']} N). Lift pose '{a.lift_pose}': "
-              + ", ".join(f"{n} {v - start.get(n, v):+.3f}" for n, v in lift.items()) + " rad from here.")
+        far = {n for n, v in lift.items() if n in start_pose and abs(v - start_pose[n]) > 0.3}
+        print(f"Cap {a.cap} (~{row['cap_force_N']} N). Lift '{a.lift_pose}' vs '{a.start_pose}': "
+              + ", ".join(f"{n} {v - start_pose.get(n, v):+.3f}" for n, v in lift.items()) + " rad.")
         if far:
-            print(f"   WARNING: large move for {list(far)}. Is the arm at sq_cup_paper?")
+            print(f"   WARNING: the lift moves {sorted(far)} by more than 0.3 rad. A short lift is a few cm.")
             if input("   Continue anyway? [y/N] ").strip().lower() != "y":
                 row["note"] = "aborted before closing"
                 return
+        input(f"Gripper will open and the arm move to '{a.start_pose}'. Area clear? Press Enter... ")
+        node.grip_target = OPEN_RAD
+        node.set_velocity(a.normal_velocity)
+        if not node.move_arm(start_pose):
+            print("   (start pose not reached within 20 s)")
+        time.sleep(1.0)
+        start = dict(start_pose)
         input("Cup (with coins) in place, nothing touching the pads? Press Enter to re-zero and close... ")
 
         if node.rezero.wait_for_service(timeout_sec=2.0):
@@ -276,8 +302,9 @@ def main():
 
         # 2. lift and hold
         input("Press Enter to lift... ")
+        node.set_velocity(a.lift_velocity)
         if not node.move_arm(lift):
-            print("   (lift pose not reached within 15 s; holding where it is)")
+            print("   (lift pose not reached within 20 s; holding where it is)")
         g0, p0 = gap_mm(node.grip()), pad_sum()
         event("hold_start")
         print(f"Holding {a.hold_s:.0f} s ...")
@@ -297,12 +324,12 @@ def main():
         # 3. lower and release
         input("Press Enter to lower and open... ")
         if not node.move_arm(start):
-            print("   (start pose not reached within 15 s)")
+            print("   (start pose not reached within 20 s)")
         node.grip_target = OPEN_RAD
         node.send(); time.sleep(1.5)
         event("released")
         row["across_after_mm"] = blank(ask_mm("Across width after release (mm)? [Enter skip] "))
-        row["along_after_mm"] = blank(ask_mm("Along width after release (mm)? [Enter skip] "))
+        row["along_after_mm"] = blank(ask_mm("Along width after release (mm, measured separately)? [Enter skip] "))
         note = input("Note? [Enter none] ").strip()
         if note:
             row["note"] = (row["note"] + "; " if row["note"] else "") + note
@@ -314,6 +341,7 @@ def main():
         try:
             node.grip_target = OPEN_RAD
             node.send(); time.sleep(0.5)
+            node.set_velocity(a.normal_velocity)
         except Exception:
             pass
         with open(path, "w", newline="") as fh:

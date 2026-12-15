@@ -15,7 +15,7 @@ What it does
 
 Prompts at each squeeze step
   Across width (mm)?   <number> (e.g. 46.2), Enter to skip, q to stop squeezing now
-  Cup state?           Enter = no change, d = first visible deformation, c = clear collapse
+  Cup state?           Enter = no change, d = deformation visible, c = clear collapse
                        (after "c" it measures 2 more steps, then releases by itself)
 Release steps: across width, or o to open fully.
 
@@ -34,7 +34,9 @@ import time
 from datetime import datetime
 
 import rclpy
+from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import JointState
 from std_msgs.msg import Int16, String
 from std_srvs.srv import Trigger
@@ -64,7 +66,7 @@ class CupSqueeze(Node):
         if TactileFrame is not None:
             for side in ("left", "right"):
                 self.create_subscription(TactileFrame, f"/flexigrasp/{side}/frame",
-                                         lambda m, s=side: self.on_pad(s, m), 10)
+                                         lambda m, s=side: self.on_pad(s, m), qos_profile_sensor_data)
         self.pub_cmd = self.create_publisher(JointState, "/arm_command", 10)
         self.pub_cap = self.create_publisher(Int16, "/arm_gripper_current", 10)
         self.pub_step = self.create_publisher(String, "/expB/step", 10)
@@ -151,7 +153,10 @@ def main():
 
     rclpy.init()
     node = CupSqueeze()
-    threading.Thread(target=rclpy.spin, args=(node,), daemon=True).start()
+    executor = SingleThreadedExecutor()
+    executor.add_node(node)
+    spin_thread = threading.Thread(target=executor.spin, daemon=True)
+    spin_thread.start()
 
     logdir = os.path.expanduser("~/flexigrasp_logs")
     os.makedirs(logdir, exist_ok=True)
@@ -215,7 +220,8 @@ def main():
             show("squeeze", step, cap)
             t0 = time.monotonic()
             kind, val = ask("   Across width (mm)? [Enter skip, q stop squeezing] ", ("q",))
-            state, _ = ask("   Cup state? [Enter no change, d first deformation, c clear collapse] ", ("d", "c"))
+            state = input("   Cup state? [Enter no change, d deformation visible, c clear collapse] ").strip().lower()[:1]
+            state = state if state in ("d", "c") else ""
             note = {"d": "deformed", "c": "collapse"}.get(state, "")
             record("squeeze", step, cap, val if kind == "width" else None, note, time.monotonic() - t0)
             if state == "c" and after_collapse is None:
@@ -257,6 +263,8 @@ def main():
         except Exception:
             pass
         f.close()
+        executor.shutdown()
+        spin_thread.join(timeout=2.0)
         node.destroy_node()
         rclpy.shutdown()
 

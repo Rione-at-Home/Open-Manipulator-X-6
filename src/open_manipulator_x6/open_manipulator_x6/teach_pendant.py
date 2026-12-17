@@ -9,9 +9,15 @@ or by hand:
     ros2 run open_manipulator_x6 teach_pendant --ros-args --params-file config/joy_ps4.yaml
 
 Gamepad: L1/R1 pick joint, circle/cross move it (gripper: close/open), triangle fine/coarse,
-square save pose (name from the window), options STOP.
+square save pose (name from the window), share hand-guide on/off, options STOP.
 
-Poses store arm joints only (measured from /joint_states). The gripper is open/close actions.
+Hand-guide: the arm joints go limp (gripper keeps holding) so the arm can be moved by hand;
+support it first. "Hold here" (or share again, or STOP) turns torque back on at the current pose
+and re-syncs the jog targets, so nothing jumps. Needs arm_driver with /arm_hand_guide.
+
+Poses store the measured arm joints and, with "Save gripper with pose" ticked (default), the
+gripper too, so Move To and the sequence runner replay it. Untick it for poses where the gripper
+must keep whatever it holds (e.g. lift/carry saved with the gripper open by mistake).
 """
 import sys
 import time
@@ -20,7 +26,7 @@ import rclpy
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import JointState, Joy
-from std_msgs.msg import Empty, Int16, Int32
+from std_msgs.msg import Bool, Empty, Int16, Int32, String
 
 from .joy_teleop_core import ButtonMap, JoyTeleopCore
 from .pose_store import PoseError, PoseStore
@@ -43,8 +49,9 @@ class PendantNode(Node):
         P("coarse_step", 0.02)          # rad per tick while a button is held (20 Hz -> 0.4 rad/s)
         P("fine_step", 0.004)
         P("gripper_step", 0.01)
-        P("close_sign", -1.0)           # gripper position decreases when closing
+        P("close_sign", 1.0)            # X6: gripper position increases when closing (-2.6 open)
         P("contact_stop", True)
+        P("save_gripper", True)         # include the gripper in saved poses
         P("idle_resync_s", 1.0)
         P("joint_limits", [0.0])        # flat [lo, hi] per joint in joint_order; [0.0] = +/- pi
         P("rate_hz", 20.0)
@@ -74,6 +81,7 @@ class PendantNode(Node):
                                   g("idle_resync_s"), buttons)
         self.arm_joints = [n for n in order if n != self.gripper]
         self.store = PoseStore(g("poses_file"))
+        self.save_gripper = bool(g("save_gripper"))
         self.cap, self.cap_step, self.cap_max = g("gripper_current"), g("cap_step"), g("cap_max")
         self.vel, self.vel_step, self.vel_max = g("profile_velocity"), g("velocity_step"), g("velocity_max")
 
@@ -82,11 +90,15 @@ class PendantNode(Node):
         self.fingers = list(g("fingers"))
         self.on_save_request = None     # set by the window
         self.joy_seen = False
+        self.driver_status = ""
+        self.guide_request_t = -1e9     # when hand-guide was last requested from here
 
         self.pub_cmd = self.create_publisher(JointState, "/arm_command", 10)
         self.pub_stop = self.create_publisher(Empty, "/arm_stop", 10)
         self.pub_cap = self.create_publisher(Int16, "/arm_gripper_current", 10)
         self.pub_vel = self.create_publisher(Int32, "/arm_profile_velocity", 10)
+        self.pub_guide = self.create_publisher(Bool, "/arm_hand_guide", 10)
+        self.create_subscription(String, "/arm_status", self.on_status, 10)
         self.create_subscription(JointState, "/joint_states", self.on_joint_states, 10)
         self.create_subscription(Joy, "/joy", self.on_joy, 10)
         if TactileFrame is not None:
@@ -101,6 +113,21 @@ class PendantNode(Node):
         self.velocity = dict(zip(m.name, m.velocity))
         if not self.core.ready:
             self.core.sync(m.name, m.position)
+
+    def on_status(self, m: String):
+        # The driver is the authority on whether the arm is limp (e.g. STOP ends hand-guiding).
+        # Just after a request from here, give the driver 0.5 s to switch before believing it.
+        self.driver_status = m.data
+        limp = m.data == "HAND_GUIDE"
+        if limp == self.core.hand_guiding or time.monotonic() - self.guide_request_t < 0.5:
+            return
+        expected_limp = self.core.hand_guiding
+        self.core.set_hand_guide(limp)
+        if expected_limp and m.data not in ("READY", "MOVING"):
+            self.core.message = f"Hand-guide ended by the driver (status {m.data})"
+        elif expected_limp and time.monotonic() - self.guide_request_t < 1.5:
+            self.core.message = ("The driver did not enter hand-guide: is arm_driver the version "
+                                 "with /arm_hand_guide, and is torque on?")
 
     def on_pad(self, f, m):
         self.pads[f] = (time.monotonic(), bool(m.in_contact), float(m.total))
@@ -117,6 +144,8 @@ class PendantNode(Node):
             self.stop()
         if "save" in events and self.on_save_request:
             self.on_save_request()
+        if "hand_guide" in events:
+            self.hand_guide(not self.core.hand_guiding)
 
     def tick(self):
         if self.core.tick(time.monotonic(), self.measured, self.both_in_contact()):
@@ -134,14 +163,21 @@ class PendantNode(Node):
 
     def stop(self):
         self.pub_stop.publish(Empty())
+        self.core.set_hand_guide(False)          # STOP while limp = hold here (driver does the same)
         self.core.names = []
         self.core.message = "STOP sent; targets re-sync to the arm"
 
+    def hand_guide(self, on: bool):
+        self.guide_request_t = time.monotonic()
+        self.core.set_hand_guide(on)             # stop jogging at once; the driver confirms via /arm_status
+        self.pub_guide.publish(Bool(data=bool(on)))
+
     def save_pose(self, name: str):
-        missing = [j for j in self.arm_joints if j not in self.measured]
+        joints = self.arm_joints + ([self.gripper] if self.save_gripper else [])
+        missing = [j for j in joints if j not in self.measured]
         if missing:
             raise PoseError(f"no measured position yet for {missing}")
-        self.store.set(name, self.arm_joints, [self.measured[j] for j in self.arm_joints])
+        self.store.set(name, joints, [self.measured[j] for j in joints])
 
     def move_to(self, name: str):
         pose = self.store.get(name)
@@ -188,6 +224,13 @@ def build_window(node: PendantNode):  # pragma: no cover - exercised by the offs
             self.contact_box.setChecked(node.core.contact_stop)
             self.contact_box.toggled.connect(lambda v: setattr(node.core, "contact_stop", v))
             row.addWidget(self.contact_box)
+            self.guide_btn = QPushButton("Hand-guide (share)")
+            self.guide_btn.setToolTip("Arm goes limp so it can be moved by hand. Support it first.")
+            self.guide_btn.clicked.connect(lambda: node.hand_guide(True))
+            row.addWidget(self.guide_btn)
+            self.hold_btn = QPushButton("Hold here")
+            self.hold_btn.clicked.connect(lambda: node.hand_guide(False))
+            row.addWidget(self.hold_btn)
             stop = QPushButton("STOP")
             stop.setStyleSheet("background:#c62828;color:white;font-weight:bold;padding:6px 18px")
             stop.clicked.connect(node.stop)
@@ -233,11 +276,16 @@ def build_window(node: PendantNode):  # pragma: no cover - exercised by the offs
                             ("Move To", self.move_to), ("Delete", self.delete)):
                 b = QPushButton(txt); b.clicked.connect(fn); btns.addWidget(b)
             lay.addLayout(btns)
+            self.grip_box = QCheckBox("Save gripper with pose")
+            self.grip_box.setChecked(node.save_gripper)
+            self.grip_box.setToolTip("Untick for poses where the gripper should keep what it holds")
+            self.grip_box.toggled.connect(lambda v: setattr(node, "save_gripper", v))
+            lay.addWidget(self.grip_box)
             gopen = QPushButton("Set gripper open = current position")
             gopen.clicked.connect(self.set_gripper_open)
             lay.addWidget(gopen)
 
-            lay.addWidget(QLabel("Saved poses (arm joints only)"))
+            lay.addWidget(QLabel("Saved poses (gripper angle shown when saved with the pose)"))
             self.poses = QListWidget()
             self.poses.itemClicked.connect(lambda it: self.name.setText(it.data(Qt.UserRole)))
             lay.addWidget(self.poses)
@@ -267,7 +315,11 @@ def build_window(node: PendantNode):  # pragma: no cover - exercised by the offs
             self.poses.clear()
             from PyQt5.QtWidgets import QListWidgetItem
             for n in node.store.names():
-                it = QListWidgetItem(f"{n}    ({node.store.poses[n].get('saved', '')})")
+                p = node.store.poses[n]
+                gtxt = ""
+                if node.gripper in p.get("names", []):
+                    gtxt = f"   gripper {p['positions'][p['names'].index(node.gripper)]:+.2f}"
+                it = QListWidgetItem(f"{n}{gtxt}    ({p.get('saved', '')})")
                 it.setData(Qt.UserRole, n)
                 self.poses.addItem(it)
             g = node.store.gripper_open
@@ -327,7 +379,14 @@ def build_window(node: PendantNode):  # pragma: no cover - exercised by the offs
         def refresh(self):
             c = node.core
             self.sel_label.setText(f"Selected: {c.selected_joint}")
-            self.mode_label.setText(f"Step: {'FINE' if c.fine else 'coarse'}")
+            if c.hand_guiding:
+                self.mode_label.setText("HAND-GUIDE: arm limp, support it")
+                self.mode_label.setStyleSheet("color:white;background:#e65100;font-weight:bold;padding:2px 6px")
+            else:
+                self.mode_label.setText(f"Step: {'FINE' if c.fine else 'coarse'}")
+                self.mode_label.setStyleSheet("")
+            self.guide_btn.setEnabled(not c.hand_guiding)
+            self.hold_btn.setEnabled(c.hand_guiding)
             for i, n in enumerate(c.joint_order):
                 m = node.measured.get(n)
                 t = c.targets.get(n)

@@ -1,0 +1,62 @@
+name: squeeze_bottle
+poses_file: ~/Open-Manipulator-X-6/poses.yaml
+repeats: 1
+profile_velocity: 30
+gripper_current: 30
+setup:
+- move: home
+- move: sq_lift
+- move: sq_bottle
+steps:
+- rezero
+- wait: 3.0
+- cap: 30
+- gripper: close
+- wait: 9.0
+- cap: 40
+- wait: 9.0
+- cap: 50
+- wait: 9.0
+- cap: 60
+- wait: 9.0
+- cap: 70
+- wait: 9.0
+- cap: 80
+- wait: 9.0
+- cap: 90
+- wait: 9.0
+- cap: 100
+- wait: 9.0
+- cap: 110
+- wait: 9.0
+- cap: 120
+- wait: 9.0
+- cap: 110
+- wait: 9.0
+- cap: 100
+- wait: 9.0
+- cap: 90
+- wait: 9.0
+- cap: 80
+- wait: 9.0
+- cap: 70
+- wait: 9.0
+- cap: 60
+- wait: 9.0
+- cap: 50
+- wait: 9.0
+- cap: 40
+- wait: 9.0
+- cap: 30
+- wait: 9.0
+- gripper: open
+- wait: 3.0
+teardown:
+- gripper: open
+- move: sq_lift
+- move: home
+squeeze_rad: 0.6
+max_close_travel_rad: 1.7
+move_timeout_s: 15.0
+move_tolerance_rad: 0.05
+close_sign: 1.0

@@ -8,14 +8,16 @@ poses:
     - joint4
     - joint5
     - wrist_rotate
+    - gripper
     positions:
-    - -1.60608
-    - -1.79783
-    - 1.15509
-    - 1.20417
-    - 0.02761
-    - -0.03068
-    saved: '2026-10-21T16:22:37'
+    - -0.1488
+    - -2.07241
+    - 0.12732
+    - 2.79645
+    - -0.10431
+    - 1.5033
+    - -2.82099
+    saved: '2026-11-14T19:28:24'
   pre_grasp:
     names:
     - joint1
@@ -24,14 +26,16 @@ poses:
     - joint4
     - joint5
     - wrist_rotate
+    - gripper
     positions:
-    - -1.60301
-    - -1.19957
-    - 0.46633
-    - 0.44332
-    - 0.03068
-    - -0.03682
-    saved: '2026-10-21T16:24:41'
+    - -0.72864
+    - 0.1672
+    - -0.27918
+    - 1.87606
+    - -0.15186
+    - 1.14282
+    - -2.82252
+    saved: '2026-11-13T19:24:28'
   grasp:
     names:
     - joint1
@@ -40,14 +44,16 @@ poses:
     - joint4
     - joint5
     - wrist_rotate
+    - gripper
     positions:
-    - -1.59841
-    - -0.8713
-    - 0.70103
-    - -0.10278
-    - 0.03068
-    - -0.03221
-    saved: '2026-10-21T16:27:06'
+    - -0.73631
+    - 0.17334
+    - -0.27305
+    - 1.87299
+    - -0.158
+    - 1.14282
+    - -1.14588
+    saved: '2026-11-13T19:24:46'
   lift:
     names:
     - joint1
@@ -56,14 +62,16 @@ poses:
     - joint4
     - joint5
     - wrist_rotate
+    - gripper
     positions:
-    - -1.59841
-    - -0.90965
-    - -0.68876
-    - -0.10891
-    - 0.03068
-    - -0.03221
-    saved: '2026-10-21T16:27:40'
+    - -0.33287
+    - -1.30849
+    - 0.19482
+    - 1.80243
+    - -0.08283
+    - 1.50484
+    - -0.76852
+    saved: '2026-11-13T19:14:12'
   spin_90:
     names:
     - joint1
@@ -120,11 +128,230 @@ poses:
     - joint4
     - joint5
     - wrist_rotate
+    - gripper
     positions:
-    - -1.59381
-    - -0.28379
-    - -0.67035
-    - 0.96027
-    - 0.1672
-    - -0.03068
-    saved: '2026-10-21T16:31:10'
+    - 0.08283
+    - -1.12901
+    - 0.3881
+    - 1.75641
+    - -0.17487
+    - 1.50484
+    - -2.09082
+    saved: '2026-11-13T19:14:51'
+  pre_drop:
+    names:
+    - joint1
+    - joint2
+    - joint3
+    - joint4
+    - joint5
+    - wrist_rotate
+    - gripper
+    positions:
+    - 0.08897
+    - -0.73171
+    - -0.59212
+    - 2.37614
+    - -0.28532
+    - 1.69658
+    - -0.73784
+    saved: '2026-11-13T14:30:08'
+  sq_bottle:
+    names:
+    - joint1
+    - joint2
+    - joint3
+    - joint4
+    - joint5
+    - wrist_rotate
+    - gripper
+    positions:
+    - -0.34054
+    - -0.49548
+    - -0.96487
+    - 2.63845
+    - -0.22089
+    - 1.49103
+    - -3.05722
+    saved: '2026-11-14T19:25:55'
+  sq_lift:
+    names:
+    - joint1
+    - joint2
+    - joint3
+    - joint4
+    - joint5
+    - wrist_rotate
+    - gripper
+    positions:
+    - -0.08897
+    - -0.8621
+    - -0.44179
+    - 2.06627
+    - -0.04909
+    - 1.49563
+    - -3.03728
+    saved: '2026-12-15T19:32:08'
+  sq_sponge:
+    names:
+    - joint1
+    - joint2
+    - joint3
+    - joint4
+    - joint5
+    - wrist_rotate
+    - gripper
+    positions:
+    - -0.21476
+    - -1.04311
+    - 0.24237
+    - 2.23808
+    - -0.0905
+    - 1.49103
+    - -3.05722
+    saved: '2026-11-14T19:47:16'
+  sq_cup:
+    names:
+    - joint1
+    - joint2
+    - joint3
+    - joint4
+    - joint5
+    - wrist_rotate
+    - gripper
+    positions:
+    - -0.6274
+    - -0.60132
+    - 1.05384
+    - 0.59672
+    - 0.0813
+    - 1.65517
+    - -3.03728
+    saved: '2026-11-14T19:52:37'
+  sq_block:
+    names:
+    - joint1
+    - joint2
+    - joint3
+    - joint4
+    - joint5
+    - wrist_rotate
+    - gripper
+    positions:
+    - -0.19021
+    - -1.47262
+    - 1.09373
+    - 1.78555
+    - -0.0813
+    - 1.4941
+    - -3.05722
+    saved: '2026-12-12T20:39:10'
+  sq_sponge_tough:
+    names:
+    - joint1
+    - joint2
+    - joint3
+    - joint4
+    - joint5
+    - wrist_rotate
+    - gripper
+    positions:
+    - -0.31753
+    - -1.37445
+    - 0.71023
+    - 2.06934
+    - -0.20095
+    - 1.48796
+    - -3.03728
+    saved: '2026-12-12T20:41:11'
+  sq_sponge_kitchen:
+    names:
+    - joint1
+    - joint2
+    - joint3
+    - joint4
+    - joint5
+    - wrist_rotate
+    - gripper
+    positions:
+    - -0.31907
+    - -1.36678
+    - 0.74858
+    - 2.07701
+    - -0.19635
+    - 1.48643
+    - -3.03728
+    saved: '2026-12-12T20:42:14'
+  sq_sponge_net:
+    names:
+    - joint1
+    - joint2
+    - joint3
+    - joint4
+    - joint5
+    - wrist_rotate
+    - gripper
+    positions:
+    - -0.33748
+    - -0.54917
+    - 0.03221
+    - 2.17365
+    - -0.21936
+    - 1.4895
+    - -3.03728
+    saved: '2026-12-12T20:45:20'
+  sq_loadcell:
+    names:
+    - joint1
+    - joint2
+    - joint3
+    - joint4
+    - joint5
+    - wrist_rotate
+    - gripper
+    positions:
+    - -0.30833
+    - -1.15662
+    - 0.25924
+    - 2.46511
+    - -0.12885
+    - 1.49103
+    - -3.05722
+    saved: '2026-12-14T16:05:31'
+  sq_cup_paper:
+    names:
+    - joint1
+    - joint2
+    - joint3
+    - joint4
+    - joint5
+    - wrist_rotate
+    - gripper
+    positions:
+    - -0.26384
+    - -1.87146
+    - 1.51864
+    - 1.22565
+    - -0.26231
+    - 1.4895
+    - -3.03728
+    saved: '2026-12-15T19:31:14'
+  sq_cup_paper_lift:
+    names:
+    - joint1
+    - joint2
+    - joint3
+    - joint4
+    - joint5
+    - wrist_rotate
+    - gripper
+    positions:
+    - -0.00153
+    - -1.42353
+    - 0.76085
+    - 1.53398
+    - -0.04909
+    - 1.49103
+    - -3.03728
+    saved: '2026-12-15T20:30:47'
+gripper_open: -2.74736

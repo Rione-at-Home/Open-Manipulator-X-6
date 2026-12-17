@@ -24,7 +24,7 @@ Probe mode (Experiment C, low-cap probe)
 Run:
   python3 grace_grip.py --mode probe --label C_block_1 --object block
   python3 grace_grip.py --mode probe --label C_banana_1 --object banana --food --mass-g 118
-  python3 grace_grip.py --mode probe --label R_block_1 --object block --reseat-mm 3
+  python3 grace_grip.py --mode probe --label R_block_1 --object block --reseat-mm 6
 """
 import argparse
 import collections
@@ -97,6 +97,7 @@ def main():
     ap.add_argument("--reseat-mm", type=float, default=0.0,
                     help="before each cap after the first, open this many mm, then close again at the new cap "
                          "(a fresh close overcomes the gearbox's static friction); 0 = plain steps")
+    ap.add_argument("--open-cap", type=int, default=60, help="current cap used only while backing off (opening)")
     ap.add_argument("--close-travel", type=float, default=1.6,
                     help="rad beyond fully open for the closing target (1.6 = ~15 mm gap)")
     ap.add_argument("--start-pose", default=None, help="saved pose to move to first (default: stay)")
@@ -244,7 +245,7 @@ def main():
     path = os.path.join(LOG_DIR, f"{datetime.now():%Y%m%d_%H%M%S}_{a.label}_probe.csv")
     fields = ["t_wall", "label", "object", "food", "mass_g", "step", "cap", "force_est_N", "current_A",
               "peak_current_A", "gap_mm", "dgap_mm", "k_mm_per_N", "left_pos", "right_pos", "left_total",
-              "right_total", "p_counts_per_N", "pads_backoff", "width_before_mm", "width_after_mm", "mark_now", "note"]
+              "right_total", "p_counts_per_N", "pads_backoff", "gap_backoff_mm", "width_before_mm", "width_after_mm", "mark_now", "note"]
     fh = open(path, "w", newline="")
     w = csv.DictWriter(fh, fieldnames=fields)
     w.writeheader()
@@ -286,10 +287,20 @@ def main():
         peak, prev = 0.0, None
         for i, cap in enumerate(caps):
             backoff = ""
+            backoff_gap = ""
             if i > 0 and a.reseat_mm > 0:
-                # re-seat: open a little (position move), check the pads unloaded, then close again at the new cap
-                node.grip_target = float(theta_for_gap(gap_mm(node.pos[GRIPPER]) + a.reseat_mm))
-                node.send(); time.sleep(1.0)
+                # re-seat: open a little with a higher current (a low cap cannot always overcome the gearbox's
+                # friction in the opening direction either), wait until the jaw is really there, read the pads,
+                # then set the new cap and close again
+                open_gap = gap_mm(node.pos[GRIPPER]) + a.reseat_mm
+                node.set_cap(max(a.open_cap, cap)); time.sleep(0.1)
+                node.grip_target = float(theta_for_gap(open_gap))
+                node.send()
+                t0 = time.monotonic()
+                while time.monotonic() - t0 < 3.0 and gap_mm(node.pos[GRIPPER]) < open_gap - 0.5:
+                    time.sleep(0.05)
+                time.sleep(0.4)
+                backoff_gap = gap_mm(node.pos[GRIPPER])
                 pb = node.pads_now(0.3)
                 backoff = sum(v for v in (pb["left"][0], pb["right"][0]) if v != "")
             node.set_cap(cap); time.sleep(0.2)
@@ -317,7 +328,8 @@ def main():
                        right_pos=rp if rp == "" else f"{rp:.0f}", left_total=pads["left"][1] if pads["left"][1] == "" else f"{pads['left'][1]:.0f}",
                        right_total=pads["right"][1] if pads["right"][1] == "" else f"{pads['right'][1]:.0f}", width_before_mm=width_before,
                        p_counts_per_N="" if psum == "" or F <= 0 else f"{psum / F:.0f}",
-                       pads_backoff="" if backoff == "" else f"{backoff:.0f}")
+                       pads_backoff="" if backoff == "" else f"{backoff:.0f}",
+                       gap_backoff_mm="" if backoff_gap == "" else f"{backoff_gap:.2f}")
             line = f"[cap {cap:3d}] force ~{F:.2f} N  jaw {g:.2f} mm"
             if prev is not None and F > prev[1]:
                 dg = prev[0] - g
@@ -326,7 +338,7 @@ def main():
                 line += f"  closed {dg:.2f} mm  k {k:.2f} mm/N"
             line += f"  pads L {row['left_pos']} R {row['right_pos']}  p {row['p_counts_per_N']} /N"
             if backoff != "":
-                line += f"  (pads when backed off: {backoff:.0f})"
+                line += f"  (backed off to {backoff_gap:.1f} mm, pads {backoff:.0f})"
             print(line)
             rows.append(row)
             write(row)

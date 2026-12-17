@@ -286,12 +286,16 @@ def main():
         row.update(peak_current_A=round(peak[0], 4), force_est_N=round(force, 2),
                    gap_gripped_mm=ev["gap_mm"], left_total=ev["left_total"], right_total=ev["right_total"])
         if not node.any_contact():
-            row.update(outcome="stalled", note="no pad contact: gripper stopped before the cup")
-            print(f"\nNo pad contact at cap {a.cap}: the gripper stalled at {ev['gap_mm']} mm. Opening.")
-            return
+            print(f"\nThe pads report no contact, but the jaw stopped at {ev['gap_mm']} mm "
+                  f"(current {node.current():.3f} A). The cup may be gripped off the pads.")
+            if input("   Is the cup gripped? [y continue / Enter open and stop] ").strip().lower() != "y":
+                row.update(outcome="stalled", note="no pad contact; experimenter: not gripped")
+                return
+            row["note"] = "gripped off the pads (pads report no contact)"
         if contact is None:
-            row["note"] = "only one pad in contact"
-            print("   WARNING: only one pad in contact (cup off-centre?).")
+            if not row["note"]:
+                row["note"] = "only one pad in contact"
+                print("   WARNING: only one pad in contact (cup off-centre?).")
         else:
             row.update(gap_contact_mm=round(contact, 2), compression_mm=round(contact - ev["gap_mm"], 2))
         if force > 0:

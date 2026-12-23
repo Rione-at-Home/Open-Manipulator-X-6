@@ -1,0 +1,220 @@
+measured: '2026-12-23T10:58:28'
+margin_deg: 3.0
+joints:
+  joint1:
+    min_rad: -5.7325
+    max_rad: 8.4798
+    min_deg: -328.4
+    max_deg: 485.9
+    range_deg: 814.3
+    safe_min_rad: -5.6801
+    safe_max_rad: 8.4275
+    stop_at_min: the cable from joint 1 to joint 2
+    stop_at_max: the cable from joint 1 to joint 2
+    limp_joints:
+    - joint1
+    - joint2
+    - joint3
+    - joint4
+    - joint5
+    - wrist_rotate
+    - gripper
+    pose_at_min_deg:
+      joint1: -328.4
+      joint2: -118.4
+      joint3: 16.0
+      joint4: 159.4
+      joint5: -15.3
+      wrist_rotate: 77.3
+      gripper: -157.8
+    pose_at_max_deg:
+      joint1: 485.9
+      joint2: -117.4
+      joint3: 39.5
+      joint4: 142.8
+      joint5: 10.5
+      wrist_rotate: 92.5
+      gripper: -157.6
+  joint2:
+    min_rad: -2.0663
+    max_rad: 2.0647
+    min_deg: -118.4
+    max_deg: 118.3
+    range_deg: 236.7
+    safe_min_rad: -2.0139
+    safe_max_rad: 2.0124
+    stop_at_min: The base surface
+    stop_at_max: The base surface
+    limp_joints:
+    - joint2
+    - joint3
+    - joint4
+    - joint5
+    - wrist_rotate
+    - gripper
+    pose_at_min_deg:
+      joint1: -4.6
+      joint2: -118.4
+      joint3: 3.6
+      joint4: 160.8
+      joint5: -9.3
+      wrist_rotate: 84.3
+      gripper: -157.5
+    pose_at_max_deg:
+      joint1: -4.8
+      joint2: 118.3
+      joint3: -118.9
+      joint4: 43.2
+      joint5: -3.5
+      wrist_rotate: 89.0
+      gripper: -157.4
+  joint3:
+    min_rad: -2.0862
+    max_rad: 1.537
+    min_deg: -119.5
+    max_deg: 88.1
+    range_deg: 207.6
+    safe_min_rad: -2.0339
+    safe_max_rad: 1.4847
+    stop_at_min: The link from joint 2 to joint 3
+    stop_at_max: The base surface
+    limp_joints:
+    - joint3
+    - joint4
+    - joint5
+    - wrist_rotate
+    - gripper
+    pose_at_min_deg:
+      joint1: -3.9
+      joint2: -116.8
+      joint3: -119.5
+      joint4: 151.3
+      joint5: -43.9
+      wrist_rotate: 84.8
+      gripper: -157.6
+    pose_at_max_deg:
+      joint1: -4.4
+      joint2: -118.2
+      joint3: 88.1
+      joint4: 49.0
+      joint5: 0.7
+      wrist_rotate: 110.1
+      gripper: -157.4
+  joint4:
+    min_rad: -0.9956
+    max_rad: 2.752
+    min_deg: -57.0
+    max_deg: 157.7
+    range_deg: 214.7
+    safe_min_rad: -0.9432
+    safe_max_rad: 2.6996
+    stop_at_min: The link from joint 3 to joint 4
+    stop_at_max: The motor for joint 2
+    limp_joints:
+    - joint4
+    - joint5
+    - wrist_rotate
+    - gripper
+    pose_at_min_deg:
+      joint1: -4.4
+      joint2: -118.5
+      joint3: 23.6
+      joint4: -57.0
+      joint5: 7.8
+      wrist_rotate: 86.6
+      gripper: -157.5
+    pose_at_max_deg:
+      joint1: -4.6
+      joint2: -118.1
+      joint3: 24.3
+      joint4: 157.7
+      joint5: 26.7
+      wrist_rotate: 86.1
+      gripper: -157.5
+  joint5:
+    min_rad: -1.5018
+    max_rad: 1.649
+    min_deg: -86.0
+    max_deg: 94.5
+    range_deg: 180.5
+    safe_min_rad: -1.4494
+    safe_max_rad: 1.5967
+    stop_at_min: The link from joint 4 to joint 5
+    stop_at_max: The link from joint 4 to joint 5
+    limp_joints:
+    - joint5
+    - wrist_rotate
+    - gripper
+    pose_at_min_deg:
+      joint1: -4.1
+      joint2: -118.3
+      joint3: 24.9
+      joint4: 152.8
+      joint5: -86.0
+      wrist_rotate: 88.2
+      gripper: -157.5
+    pose_at_max_deg:
+      joint1: -4.9
+      joint2: -118.4
+      joint3: 24.3
+      joint4: 152.5
+      joint5: 94.5
+      wrist_rotate: 91.8
+      gripper: -157.5
+  wrist_rotate:
+    min_rad: 0.2316
+    max_rad: 4.6648
+    min_deg: 13.3
+    max_deg: 267.3
+    range_deg: 254.0
+    safe_min_rad: 0.284
+    safe_max_rad: 4.6125
+    stop_at_min: The ribbon cables for the FlexiTac sensor
+    stop_at_max: The ribbon cables for the FlexiTac sensor
+    limp_joints:
+    - wrist_rotate
+    - gripper
+    pose_at_min_deg:
+      joint1: -4.2
+      joint2: -118.4
+      joint3: 24.3
+      joint4: 152.1
+      joint5: -2.0
+      wrist_rotate: 13.3
+      gripper: -157.8
+    pose_at_max_deg:
+      joint1: -4.3
+      joint2: -118.3
+      joint3: 24.4
+      joint4: 152.1
+      joint5: -1.3
+      wrist_rotate: 267.3
+      gripper: -157.6
+  gripper:
+    min_rad: -2.9498
+    max_rad: -0.6213
+    min_deg: -169.0
+    max_deg: -35.6
+    range_deg: 133.4
+    safe_min_rad: -2.8975
+    safe_max_rad: -0.6736
+    stop_at_min: The limit of the prong extensions
+    stop_at_max: The fingers ran into each other
+    limp_joints:
+    - gripper
+    pose_at_min_deg:
+      joint1: -4.6
+      joint2: -118.2
+      joint3: 24.4
+      joint4: 152.5
+      joint5: -0.2
+      wrist_rotate: 90.0
+      gripper: -169.0
+    pose_at_max_deg:
+      joint1: -4.5
+      joint2: -118.2
+      joint3: 24.3
+      joint4: 152.6
+      joint5: -0.7
+      wrist_rotate: 89.8
+      gripper: -35.6

@@ -100,7 +100,7 @@ class ArmDriver(Node):
         self.gripper_homing_offset = gp("gripper_homing_offset").get_parameter_value().integer_value
         self.hand_guide_keep_gripper = gp("hand_guide_keep_gripper").get_parameter_value().bool_value
         self.hand_guiding = False
-        self.limp_joint = None      # name of the one joint with torque off (/arm_limp_joint), or None
+        self.limp_joint = None      # comma-separated names of the joints with torque off (/arm_limp_joint), or None
         self.arm_gains = {k: gp(f"arm_position_{k}_gain").get_parameter_value().integer_value
                           for k in ("p", "i", "d")}
 
@@ -134,7 +134,8 @@ class ArmDriver(Node):
         self.create_subscription(Bool, "/arm_hand_guide", self.hand_guide_cb, 10)
         self.create_subscription(Int16, "/arm_gripper_current", self.gripper_current_cb, 10)
         self.create_subscription(Int32, "/arm_profile_velocity", self.profile_velocity_cb, 10)
-        # One joint limp at a time (e.g. to find its limits by hand): data = joint name, "" = none.
+        # Some joints limp, the rest holding (e.g. to find a joint's limits by hand):
+        # data = "joint2" or "joint2,joint3,joint4", "" = none.
         self.create_subscription(String, "/arm_limp_joint", self.limp_joint_cb, 10)
         self.add_on_set_parameters_callback(self.on_set_parameters)
 
@@ -309,33 +310,37 @@ class ArmDriver(Node):
             return SetParametersResult(successful=False, reason="writing the gains failed")
         return SetParametersResult(successful=True)
 
-    def set_limp(self, name):
-        """Torque off on one joint only (the others keep holding); None/"" = torque back on, holding."""
-        name = name or None
-        if name == self.limp_joint:
+    def set_limp(self, names):
+        """Torque off on the named joints only (the others keep holding).
+        names: "joint2" or "joint2,joint3"; None/"" = all of them back on, holding where they are."""
+        names = ",".join(n.strip() for n in (names or "").split(",") if n.strip()) or None
+        if names == self.limp_joint:
             return True
-        if name is not None and name not in self.joint_map:
-            self.get_logger().error(f"Unknown joint '{name}'. Joints: {self.joint_names}")
+        bad = [n for n in (names or "").split(",") if n and n not in self.joint_map]
+        if bad:
+            self.get_logger().error(f"Unknown joint(s) {bad}. Joints: {self.joint_names}")
             return False
         if not self.is_enabled or self.hand_guiding:
             self.get_logger().warn("Limp joint ignored: torque is off or hand-guiding is on.")
             return False
-        if self.limp_joint is not None:      # first put the previous joint back on, holding where it is
-            if not self.driver.enable_torque_holding_position([self.joint_map[self.limp_joint]]):
+        if self.limp_joint is not None:      # first put the previous joints back on, holding where they are
+            ids = [self.joint_map[n] for n in self.limp_joint.split(",")]
+            if not self.driver.enable_torque_holding_position(ids):
                 self.status = "ERROR"
                 self.get_logger().error(f"Failed to re-enable {self.limp_joint}.")
                 return False
             self.get_logger().info(f"{self.limp_joint}: torque back on, holding here.")
             self.limp_joint = None
             self.status = "READY"
-        if name is not None:
-            if not self.driver.enable_torque([self.joint_map[name]], False):
+        if names is not None:
+            ids = [self.joint_map[n] for n in names.split(",")]
+            if not self.driver.enable_torque(ids, False):
                 self.status = "ERROR"
-                self.get_logger().error(f"Failed to make {name} limp.")
+                self.get_logger().error(f"Failed to make {names} limp.")
                 return False
-            self.limp_joint = name
-            self.status = f"LIMP:{name}"
-            self.get_logger().warn(f"{name} is limp (torque off); the other joints hold. Support the arm.")
+            self.limp_joint = names
+            self.status = f"LIMP:{names}"
+            self.get_logger().warn(f"{names} limp (torque off); the other joints hold. Support the arm.")
         return True
 
     # --- Callbacks ---

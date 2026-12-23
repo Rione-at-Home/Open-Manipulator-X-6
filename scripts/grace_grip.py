@@ -1,6 +1,17 @@
 #!/usr/bin/env python3
 """
-GRACE grip script. This version has --mode probe (Experiment C); grace and fixed modes come next.
+GRACE grip script: --mode probe (Experiment C), --mode grace (the grip rule) and --mode fixed (baseline).
+
+Grace and fixed modes (the unknown-object comparison)
+  Both start at --start-pose (default sq_cup_paper) with the gripper open, lift slowly (profile velocity
+  --lift-velocity) to --lift-pose (default sq_cup_paper_lift), hold --hold-s seconds, lower and release.
+    grace: close at cap 10 and hold >= 5 s (pad change over that hold), re-seat to cap 15 (jaw closing per
+           newton), then decide:
+             gentle if pad change <= --drift-max (2.5 %) and jaw closing > --k-min (1.4 mm/N) -> hold at cap 15
+             firm otherwise                                                              -> re-seat to cap 50
+           If the pads barely see the object (both under --min-pads counts at cap 10), the jaw decides alone.
+    fixed: one close at --cap (default 50).
+  One row per run goes to ~/flexigrasp_logs/<stamp>_<label>_grip.csv and to /grace/step.
 
 Probe mode (Experiment C, low-cap probe)
   The arm stays where it is (move it to the object with the teach pendant first, then close the pendant),
@@ -22,6 +33,8 @@ Probe mode (Experiment C, low-cap probe)
   appends the mark state to ~/flexigrasp_logs/expC_followup.csv.
 
 Run:
+  python3 grace_grip.py --mode grace --label G_cup_1 --object paper_cup_inverted
+  python3 grace_grip.py --mode fixed --cap 50 --label X_cup_1 --object paper_cup_inverted
   python3 grace_grip.py --mode probe --label C_block_1 --object block
   python3 grace_grip.py --mode probe --label C_banana_1 --object banana --food --mass-g 118
   python3 grace_grip.py --mode probe --label R_block_1 --object block --reseat-mm 6
@@ -53,6 +66,22 @@ def theta_for_gap(gap):
     """Inverse of gap_mm on the gripper's range (-2.8 .. -1.2 rad)."""
     a, b, c = 7.81899192, 57.36749565, 44.18362120 + gap
     return (-b + np.sqrt(b * b - 4 * a * c)) / (2 * a)
+
+
+def load_pose(path, name):
+    """Arm joint targets of a saved pose (no gripper). Accepts the common poses.yaml layouts."""
+    import yaml
+    with open(os.path.expanduser(path)) as fh:
+        data = yaml.safe_load(fh) or {}
+    poses = data.get("poses", data) if isinstance(data, dict) else {}
+    if name not in poses:
+        raise SystemExit(f"Pose '{name}' not in {path}. Saved poses: {list(poses)}")
+    p = poses[name]
+    if isinstance(p, dict) and "joints" in p:
+        p = p["joints"]
+    if isinstance(p, dict) and "names" in p and "positions" in p:
+        p = dict(zip(p["names"], p["positions"]))
+    return {k: float(v) for k, v in p.items() if k != GRIPPER and isinstance(v, (int, float))}
 
 
 def ask_mm(prompt):
@@ -87,7 +116,7 @@ def followup(label):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--mode", choices=["probe"], default="probe")
+    ap.add_argument("--mode", choices=["probe", "grace", "fixed"], default="probe")
     ap.add_argument("--label", required=True, help="e.g. C_block_1")
     ap.add_argument("--object", default="", help="object name, e.g. block, banana")
     ap.add_argument("--food", action="store_true", help="stop at cap 15 (food does not recover)")
@@ -103,18 +132,32 @@ def main():
     ap.add_argument("--start-pose", default=None, help="saved pose to move to first (default: stay)")
     ap.add_argument("--poses-file", default="~/Open-Manipulator-X-6/poses.yaml")
     ap.add_argument("--followup", action="store_true", help="30-min mark check only, no robot")
+    g = ap.add_argument_group("grace and fixed modes")
+    g.add_argument("--cap", type=int, default=50, help="fixed mode: the one cap (default 50)")
+    g.add_argument("--firm-cap", type=int, default=50, help="grace mode: hold cap for firm objects")
+    g.add_argument("--drift-max", type=float, default=2.5, help="gentle needs pad change <= this (%%)")
+    g.add_argument("--k-min", type=float, default=1.4, help="gentle needs jaw closing > this (mm/N)")
+    g.add_argument("--min-pads", type=float, default=200.0, help="below this (both pads) the jaw decides alone")
+    g.add_argument("--lift-pose", default="sq_cup_paper_lift")
+    g.add_argument("--hold-s", type=float, default=5.0)
+    g.add_argument("--lift-velocity", type=int, default=10, help="profile velocity for lift and lower")
+    g.add_argument("--normal-velocity", type=int, default=40, help="restored at the end")
     a = ap.parse_args()
     if a.followup:
         followup(a.label)
         return
     caps = [int(c) for c in (a.caps or ("10,15" if a.food else "10,15,20,30")).split(",")]
+    if a.mode != "probe":
+        a.start_pose = a.start_pose or "sq_cup_paper"
+        a.settle_s = max(a.settle_s, 5.0)
+        a.reseat_mm = a.reseat_mm or 6.0
 
     import rclpy
     from rclpy.executors import SingleThreadedExecutor
     from rclpy.node import Node
     from rclpy.qos import qos_profile_sensor_data
     from sensor_msgs.msg import JointState
-    from std_msgs.msg import Int16, String
+    from std_msgs.msg import Int16, Int32, String
     from std_srvs.srv import Trigger
     try:
         from flexigrasp_msgs.msg import TactileFrame
@@ -127,7 +170,7 @@ def main():
             super().__init__("grace_probe")
             self.pos, self.eff = {}, {}
             self.js = collections.deque(maxlen=400)          # (t, gripper rad, |current|)
-            self.pad = {s: collections.deque(maxlen=200) for s in ("left", "right")}   # (t, values, total)
+            self.pad = {s: collections.deque(maxlen=1500) for s in ("left", "right")}  # (t, values, total)
             self.vals_field = None
             self.base = {"left": None, "right": None}
             self.create_subscription(JointState, "/joint_states", self.on_js, 10)
@@ -137,6 +180,7 @@ def main():
                                              lambda m, s=side: self.on_pad(s, m), qos_profile_sensor_data)
             self.pub_cmd = self.create_publisher(JointState, "/arm_command", 10)
             self.pub_cap = self.create_publisher(Int16, "/arm_gripper_current", 10)
+            self.pub_vel = self.create_publisher(Int32, "/arm_profile_velocity", 10)
             self.pub_step = self.create_publisher(String, "/grace/step", 10)
             self.rezero = self.create_client(Trigger, "/flexigrasp/rezero_all")
             self.arm, self.grip_target = None, None
@@ -219,6 +263,19 @@ def main():
                 frames = [v for (t, v, _) in list(self.pad[s]) if v is not None]
                 self.base[s] = np.median(np.array(frames[-30:]), axis=0) if frames else None
 
+        def set_velocity(self, v):
+            self.pub_vel.publish(Int32(data=int(v)))
+            time.sleep(0.3)
+
+        def pad_sum_between(self, ago_from, ago_to):
+            """Median of both pads' positive sum (above baseline) between ago_from and ago_to seconds ago."""
+            now, total, seen = time.monotonic(), 0.0, False
+            for s in self.pad:
+                rec = [v for (t, v, _) in list(self.pad[s]) if ago_to <= now - t <= ago_from and v is not None]
+                if rec and self.base[s] is not None:
+                    total += float(np.median([np.clip(v - self.base[s], 0, None).sum() for v in rec])); seen = True
+            return total if seen else float("nan")
+
         def pads_now(self, seconds=1.0):
             """Median over the last second: (positive sum above baseline, published total) per side."""
             out, now = {}, time.monotonic()
@@ -234,19 +291,113 @@ def main():
                 out[s] = (pos, float(np.median([tot for _, tot in rec])))
             return out
 
+    GRIP_FIELDS = ["t_wall", "label", "mode", "object", "food", "mass_g", "pads10", "drift10_pct", "gap10_mm",
+                   "gap15_mm", "k10_15_mm_per_N", "pads_backoff", "decision", "reason", "hold_cap", "gap_hold_mm",
+                   "pads_hold", "gap_hold_end_mm", "outcome", "width_before_mm", "width_after_mm", "mark_now", "note"]
+
+    def reseat_to(node, cap, target):
+        """Open by --reseat-mm at a higher current, then close again at `cap`. Returns pads while open."""
+        open_gap = gap_mm(node.pos[GRIPPER]) + a.reseat_mm
+        node.set_cap(max(a.open_cap, cap)); time.sleep(0.1)
+        node.grip_target = float(theta_for_gap(open_gap)); node.send()
+        t0 = time.monotonic()
+        while time.monotonic() - t0 < 3.0 and gap_mm(node.pos[GRIPPER]) < open_gap - 0.5:
+            time.sleep(0.05)
+        time.sleep(0.4)
+        pb = node.pads_now(0.3)
+        back = sum(v for v in (pb["left"][0], pb["right"][0]) if v != "")
+        node.set_cap(cap); time.sleep(0.2)
+        node.grip_target = target; node.send()
+        return back
+
+    def jaw_now(node, seconds=1.0):
+        return float(np.median([gap_mm(s[1]) for s in node.window(seconds)]))
+
+    def run_grip(node, a, target, start_pose, lift_pose, width_before, path):
+        r = dict(t_wall=f"{time.time():.3f}", label=a.label, mode=a.mode, object=a.object, food=a.food,
+                 mass_g="" if a.mass_g is None else a.mass_g, width_before_mm=width_before)
+        gfh = open(path, "w", newline="")
+        gw = csv.DictWriter(gfh, fieldnames=GRIP_FIELDS); gw.writeheader(); gfh.flush()
+        first_cap = 10 if a.mode == "grace" else a.cap
+        node.set_cap(first_cap); time.sleep(0.2)
+        node.grip_target = target; node.send()
+        node.settle(a.settle_s)
+        g0 = jaw_now(node)
+        if node.pos[GRIPPER] >= target - 0.05:
+            print(f"\nThe jaw closed to the target ({g0:.1f} mm): nothing gripped. Stopping.")
+            r.update(outcome="nothing gripped"); gw.writerow({k: r.get(k, "") for k in GRIP_FIELDS}); gfh.close()
+            return
+        if a.mode == "grace":
+            p10 = node.pad_sum_between(1.0, 0.0); p_old = node.pad_sum_between(4.0, 3.5)
+            drift = 100 * (p10 - p_old) / p_old if p_old == p_old and p_old > 100 else float("nan")
+            back = reseat_to(node, 15, target)
+            node.settle(a.settle_s)
+            g15 = jaw_now(node)
+            k = (g0 - g15) / (5 * N_PER_A * A_PER_CAP)
+            if p10 == p10 and p10 >= a.min_pads and drift == drift:
+                gentle = drift <= a.drift_max and k > a.k_min
+                reason = (f"pad change {drift:+.1f} % ({'<=' if drift <= a.drift_max else '>'} {a.drift_max}), "
+                          f"jaw {k:.2f} mm/N ({'>' if k > a.k_min else '<='} {a.k_min})")
+            else:
+                gentle = k > a.k_min
+                reason = f"pads barely see the object ({p10:.0f}); jaw alone: {k:.2f} mm/N"
+            decision = "gentle" if gentle else "firm"
+            print(f"\n[probe] cap 10: jaw {g0:.2f} mm, pads {p10:.0f}, pad change {drift:+.1f} %"
+                  f"  |  cap 15: jaw {g15:.2f} mm, closing {k:.2f} mm/N  (backed off: pads {back:.0f})")
+            print(f"[decision] {decision.upper()}: {reason}")
+            hold_cap = 15
+            if not gentle:
+                reseat_to(node, a.firm_cap, target); node.settle(a.settle_s); hold_cap = a.firm_cap
+            r.update(pads10=f"{p10:.0f}", drift10_pct=f"{drift:.2f}", gap10_mm=f"{g0:.2f}", gap15_mm=f"{g15:.2f}",
+                     k10_15_mm_per_N=f"{k:.2f}", pads_backoff=f"{back:.0f}", decision=decision, reason=reason)
+        else:
+            hold_cap = a.cap
+            print(f"\n[fixed] cap {a.cap}: jaw {g0:.2f} mm")
+        gh, ph = jaw_now(node), node.pad_sum_between(1.0, 0.0)
+        r.update(hold_cap=hold_cap, gap_hold_mm=f"{gh:.2f}", pads_hold=f"{ph:.0f}")
+        node.pub_step.publish(String(data=json.dumps({k: str(v) for k, v in r.items()})))
+        print(f"[hold] cap {hold_cap}: jaw {gh:.2f} mm, pads {ph:.0f}")
+
+        input("Press Enter to lift (slowly)... ")
+        node.set_velocity(a.lift_velocity)
+        node.move_arm(lift_pose)
+        print(f"Holding {a.hold_s:.0f} s ...")
+        time.sleep(a.hold_s)
+        ge = jaw_now(node, 0.5)
+        r["gap_hold_end_mm"] = f"{ge:.2f}"
+        if gh - ge > 1.0:
+            print(f"   jaw closed {gh - ge:.1f} mm during the lift/hold: the object may have slipped or dropped")
+        ans = input("   Held? [Enter yes, s slipped, d dropped] ").strip().lower()[:1]
+        r["outcome"] = {"s": "slipped", "d": "dropped"}.get(ans, "held")
+        input("Press Enter to lower and open... ")
+        node.move_arm(start_pose)
+        node.grip_target = OPEN_RAD; node.send(); time.sleep(1.5)
+        node.set_velocity(a.normal_velocity)
+        r["width_after_mm"] = ask_mm("Width at the grip line after (mm)? [Enter skip] ")
+        r["mark_now"] = ask_mark("Visible mark now? [Enter none, m mark/bruise/dent, c crack/crush] ")
+        r["note"] = input("Note? [Enter none] ").strip()
+        gw.writerow({k: r.get(k, "") for k in GRIP_FIELDS}); gfh.close()
+        node.pub_step.publish(String(data=json.dumps({k: str(v) for k, v in r.items()})))
+        print(f"Done: {r.get('decision', 'fixed')} at cap {hold_cap}, {r['outcome']}. Saved {path}")
+
     rclpy.init()
     node = Probe()
     executor = SingleThreadedExecutor()
     executor.add_node(node)
-    spin_thread = threading.Thread(target=executor.spin, daemon=True)
+    def _spin():
+        try:
+            executor.spin()
+        except Exception:                  # ExternalShutdownException after Ctrl-C: nothing to do
+            pass
+    spin_thread = threading.Thread(target=_spin, daemon=True)
     spin_thread.start()
 
     os.makedirs(LOG_DIR, exist_ok=True)
-    path = os.path.join(LOG_DIR, f"{datetime.now():%Y%m%d_%H%M%S}_{a.label}_probe.csv")
+    path = os.path.join(LOG_DIR, f"{datetime.now():%Y%m%d_%H%M%S}_{a.label}_{'probe' if a.mode == 'probe' else 'grip'}.csv")
     fields = ["t_wall", "label", "object", "food", "mass_g", "step", "cap", "force_est_N", "current_A",
               "peak_current_A", "gap_mm", "dgap_mm", "k_mm_per_N", "left_pos", "right_pos", "left_total",
               "right_total", "p_counts_per_N", "pads_backoff", "gap_backoff_mm", "width_before_mm", "width_after_mm", "mark_now", "note"]
-    fh = open(path, "w", newline="")
+    fh = open(path if a.mode == "probe" else os.devnull, "w", newline="")   # grip modes write their own file
     w = csv.DictWriter(fh, fieldnames=fields)
     w.writeheader()
     rows = []
@@ -259,22 +410,23 @@ def main():
     try:
         node.wait_for_state()
         print(f"Logging to {path}")
+        start_pose = None
         if a.start_pose:
-            import yaml
-            with open(os.path.expanduser(a.poses_file)) as f:
-                data = yaml.safe_load(f) or {}
-            poses = data.get("poses", data)
-            p = poses[a.start_pose]
-            p = p.get("joints", p) if isinstance(p, dict) else p
+            start_pose = load_pose(a.poses_file, a.start_pose)
             node.grip_target = OPEN_RAD
             input(f"Gripper opens and the arm moves to '{a.start_pose}'. Area clear? Press Enter... ")
-            node.move_arm({k: float(v) for k, v in p.items() if k != GRIPPER})
+            node.set_velocity(a.normal_velocity)
+            node.move_arm(start_pose)
         else:
             node.grip_target = OPEN_RAD
             node.send()
             print("Arm held where it is; gripper opening.")
         time.sleep(1.5)
-        print(f"Object: {a.object or '?'}  caps {caps}  ({'food: stops at the last cap' if a.food else 'non-food'})")
+        if a.mode == "probe":
+            print(f"Object: {a.object or '?'}  caps {caps}  ({'food: stops at the last cap' if a.food else 'non-food'})")
+        else:
+            lift_pose = load_pose(a.poses_file, a.lift_pose)
+            print(f"Object: {a.object or '?'}  mode {a.mode}" + (f" (cap {a.cap})" if a.mode == "fixed" else ""))
         width_before = ask_mm("Place the object. Width at the grip line before (mm)? [Enter skip] ")
         input("Nothing touching the pads? Press Enter to re-zero and probe... ")
         if node.rezero.wait_for_service(timeout_sec=2.0):
@@ -284,6 +436,9 @@ def main():
         node.take_baseline()
 
         target = OPEN_RAD + a.close_travel
+        if a.mode != "probe":
+            run_grip(node, a, target, start_pose, lift_pose, width_before, path)
+            return
         peak, prev = 0.0, None
         for i, cap in enumerate(caps):
             backoff = ""
@@ -361,13 +516,16 @@ def main():
         try:
             node.grip_target = OPEN_RAD
             node.send(); time.sleep(0.5)
+            if a.mode != "probe":
+                node.set_velocity(a.normal_velocity)
         except Exception:
             pass
         fh.close()
         executor.shutdown()
         spin_thread.join(timeout=2.0)
         node.destroy_node()
-        rclpy.shutdown()
+        if rclpy.ok():                     # Ctrl-C may already have shut the context down
+            rclpy.shutdown()
 
 
 if __name__ == "__main__":

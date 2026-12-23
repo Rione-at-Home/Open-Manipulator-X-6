@@ -1,0 +1,52 @@
+# urdf_angle = sign * (driver_angle - driver_deg_at_urdf_zero)   (degrees)
+# turn_shift: whole turns between the calibration session and the limits run
+joints:
+  joint1:
+    urdf: joint_1
+    sign: -1
+    driver_deg_at_urdf_zero: -10.48
+    turn_shift: 0
+    urdf_limits_deg:
+    - -496.4
+    - 317.9
+  joint2:
+    urdf: joint_2
+    sign: -1
+    driver_deg_at_urdf_zero: -96.71
+    turn_shift: 0
+    urdf_limits_deg:
+    - -215.0
+    - 21.7
+  joint3:
+    urdf: joint_3
+    sign: 1
+    driver_deg_at_urdf_zero: 0.23
+    turn_shift: 0
+    urdf_limits_deg:
+    - -119.7
+    - 87.9
+  joint4:
+    urdf: joint_4
+    sign: -1
+    driver_deg_at_urdf_zero: 136.6
+    turn_shift: 0
+    urdf_limits_deg:
+    - -21.1
+    - 193.6
+  joint5:
+    urdf: joint_5
+    sign: 1
+    driver_deg_at_urdf_zero: 4.22
+    turn_shift: 0
+    urdf_limits_deg:
+    - -90.2
+    - 90.3
+    zero_source: check_joint5_zero.py (by eye, arm under torque)
+  wrist_rotate:
+    urdf: joint_6
+    sign: -1
+    driver_deg_at_urdf_zero: 95.71
+    turn_shift: 0
+    urdf_limits_deg:
+    - -171.6
+    - 82.4

@@ -4,9 +4,11 @@ from sensor_msgs.msg import JointState
 from std_msgs.msg import Bool, Empty, Int16, Int32, String
 from std_srvs.srv import SetBool, Trigger
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
+from rcl_interfaces.msg import SetParametersResult
 
 from .dynamixel_driver import (
     CURRENT_BASED_POSITION_MODE,
+    KNOWN_MODEL_NUMBERS,
     POSITION_CONTROL_MODE,
     DynamixelHardwareDriver,
 )
@@ -70,6 +72,13 @@ class ArmDriver(Node):
         # Hand-guiding (/arm_hand_guide): True keeps the gripper's torque on while the arm joints
         # go limp, so a held object stays held while the arm is moved by hand.
         self.declare_parameter("hand_guide_keep_gripper", True)
+        # Position PID gains for the arm joints (not the gripper). -1 = leave the servo's value.
+        # Gravity leaves a P-only servo slightly below its goal (arm sag); a Position I gain
+        # removes that steady error. Can also be changed live:
+        #   ros2 param set /arm_driver arm_position_i_gain 100
+        self.declare_parameter("arm_position_p_gain", -1)
+        self.declare_parameter("arm_position_i_gain", -1)
+        self.declare_parameter("arm_position_d_gain", -1)
 
         self.port = self.get_parameter("port").get_parameter_value().string_value
         self.baudrate = self.get_parameter("baudrate").get_parameter_value().integer_value
@@ -91,6 +100,9 @@ class ArmDriver(Node):
         self.gripper_homing_offset = gp("gripper_homing_offset").get_parameter_value().integer_value
         self.hand_guide_keep_gripper = gp("hand_guide_keep_gripper").get_parameter_value().bool_value
         self.hand_guiding = False
+        self.limp_joint = None      # name of the one joint with torque off (/arm_limp_joint), or None
+        self.arm_gains = {k: gp(f"arm_position_{k}_gain").get_parameter_value().integer_value
+                          for k in ("p", "i", "d")}
 
         self.joint_map = dict(zip(self.joint_names, self.joint_ids))
         self.gripper_id = self.joint_map.get(self.gripper_name)
@@ -122,6 +134,9 @@ class ArmDriver(Node):
         self.create_subscription(Bool, "/arm_hand_guide", self.hand_guide_cb, 10)
         self.create_subscription(Int16, "/arm_gripper_current", self.gripper_current_cb, 10)
         self.create_subscription(Int32, "/arm_profile_velocity", self.profile_velocity_cb, 10)
+        # One joint limp at a time (e.g. to find its limits by hand): data = joint name, "" = none.
+        self.create_subscription(String, "/arm_limp_joint", self.limp_joint_cb, 10)
+        self.add_on_set_parameters_callback(self.on_set_parameters)
 
         # Services
         self.create_service(SetBool, "~/enable_torque", self.enable_torque_srv)
@@ -198,6 +213,15 @@ class ArmDriver(Node):
             self.get_logger().error("Failed to write profile velocity/acceleration; aborting init.")
             return False
 
+        for m_id, name in zip(self.joint_ids, self.joint_names):
+            model = self.driver.read_model_number(m_id)
+            gains = self.driver.read_position_gains(m_id)
+            self.get_logger().info(f"{name} (ID {m_id}): {KNOWN_MODEL_NUMBERS.get(model, f'model {model}')}, "
+                                   f"position gains {gains}")
+        if not self.apply_arm_gains():
+            self.get_logger().error("Failed to write arm position gains; aborting init.")
+            return False
+
         self.enable_torque(True)
         if not self.is_enabled:
             return False
@@ -218,6 +242,7 @@ class ArmDriver(Node):
         if ok:
             self.is_enabled = enable
             self.hand_guiding = False
+            self.limp_joint = None
             self.status = "READY" if enable else "DISABLED"
             self.get_logger().info(f"Torque {'enabled' if enable else 'disabled'}.")
         else:
@@ -238,6 +263,9 @@ class ArmDriver(Node):
         if on and not self.is_enabled:
             self.get_logger().warn("Hand-guide ignored: torque is off. Enable torque first.")
             return False
+        if on and self.limp_joint is not None:
+            self.get_logger().warn(f"Hand-guide ignored: {self.limp_joint} is limp; end that first.")
+            return False
         ids = self.hand_guide_ids()
         ok = (self.driver.enable_torque(ids, False) if on
               else self.driver.enable_torque_holding_position(ids))
@@ -254,15 +282,74 @@ class ArmDriver(Node):
             self.get_logger().info("Hand-guiding ended: holding the current pose.")
         return True
 
+    def arm_joint_ids(self) -> list:
+        return [j for j in self.joint_ids if j != self.gripper_id]
+
+    def apply_arm_gains(self) -> bool:
+        """Writes the arm joints' position gains that are not -1 (RAM registers: torque may be on)."""
+        g = {k: (v if v >= 0 else None) for k, v in self.arm_gains.items()}
+        if all(v is None for v in g.values()):
+            return True
+        ok = all(self.driver.set_position_gains(m_id, g["p"], g["i"], g["d"]) for m_id in self.arm_joint_ids())
+        if ok:
+            self.get_logger().info(f"Arm position gains set: P={g['p']} I={g['i']} D={g['d']} (None = unchanged).")
+        return ok
+
+    def on_set_parameters(self, params):
+        changed = False
+        for prm in params:
+            for k in ("p", "i", "d"):
+                if prm.name == f"arm_position_{k}_gain":
+                    v = int(prm.value)
+                    if v > 16383:
+                        return SetParametersResult(successful=False, reason="gain must be <= 16383")
+                    self.arm_gains[k] = v
+                    changed = True
+        if changed and self.driver.is_connected and not self.apply_arm_gains():
+            return SetParametersResult(successful=False, reason="writing the gains failed")
+        return SetParametersResult(successful=True)
+
+    def set_limp(self, name):
+        """Torque off on one joint only (the others keep holding); None/"" = torque back on, holding."""
+        name = name or None
+        if name == self.limp_joint:
+            return True
+        if name is not None and name not in self.joint_map:
+            self.get_logger().error(f"Unknown joint '{name}'. Joints: {self.joint_names}")
+            return False
+        if not self.is_enabled or self.hand_guiding:
+            self.get_logger().warn("Limp joint ignored: torque is off or hand-guiding is on.")
+            return False
+        if self.limp_joint is not None:      # first put the previous joint back on, holding where it is
+            if not self.driver.enable_torque_holding_position([self.joint_map[self.limp_joint]]):
+                self.status = "ERROR"
+                self.get_logger().error(f"Failed to re-enable {self.limp_joint}.")
+                return False
+            self.get_logger().info(f"{self.limp_joint}: torque back on, holding here.")
+            self.limp_joint = None
+            self.status = "READY"
+        if name is not None:
+            if not self.driver.enable_torque([self.joint_map[name]], False):
+                self.status = "ERROR"
+                self.get_logger().error(f"Failed to make {name} limp.")
+                return False
+            self.limp_joint = name
+            self.status = f"LIMP:{name}"
+            self.get_logger().warn(f"{name} is limp (torque off); the other joints hold. Support the arm.")
+        return True
+
     # --- Callbacks ---
+    def limp_joint_cb(self, msg: String):
+        self.set_limp(msg.data.strip())
+
     def hand_guide_cb(self, msg: Bool):
         self.set_hand_guide(bool(msg.data))
 
     def arm_command_cb(self, msg: JointState):
         if not self.is_enabled:
             return
-        if self.hand_guiding:
-            self.get_logger().warn("Ignoring /arm_command while hand-guiding.",
+        if self.hand_guiding or self.limp_joint is not None:
+            self.get_logger().warn("Ignoring /arm_command while hand-guiding or a joint is limp.",
                                    throttle_duration_sec=2.0)
             return
 
@@ -288,7 +375,7 @@ class ArmDriver(Node):
         self.enable_torque(msg.data)
 
     def arm_home_cb(self, _msg: Empty):
-        if not self.is_enabled or self.hand_guiding:
+        if not self.is_enabled or self.hand_guiding or self.limp_joint is not None:
             return
         home_ticks = [rad_to_ticks(p) for p in self.home_positions]
         self.driver.write_positions(self.joint_ids, home_ticks)
@@ -298,6 +385,9 @@ class ArmDriver(Node):
         # While hand-guiding, STOP means "hold here": torque back on at the current pose.
         if self.hand_guiding:
             self.set_hand_guide(False)
+            return
+        if self.limp_joint is not None:      # STOP also ends a limp joint: torque back on, holding
+            self.set_limp(None)
             return
         # Stop motion by commanding current position
         if self.is_enabled:

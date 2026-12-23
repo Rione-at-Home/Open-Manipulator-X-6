@@ -7,11 +7,14 @@ The driver publishes raw servo angles (no offset, no sign flip), while the URDF'
 the pose the arm had when it was exported from SolidWorks. For each joint this script finds
     urdf_angle = sign * (driver_angle - driver_angle_at_urdf_zero)
 
-READ-ONLY: it only listens to /joint_states. It never commands the arm or changes torque.
-Run it with arm_driver running, and make the arm limp yourself when asked, e.g.
-    ros2 topic pub --once /arm_hand_guide std_msgs/msg/Bool "{data: true}"
-and afterwards
-    ros2 topic pub --once /arm_hand_guide std_msgs/msg/Bool "{data: false}"
+It never sends a goal position. It only switches torque, through the driver's own
+/arm_limp_joint topic (the same one find_joint_limits.py uses), and waits for /arm_status to
+confirm. The gripper always keeps its torque.
+
+  python3 calibrate_urdf_zero.py            # makes joint1..wrist_rotate limp for posing by hand
+  python3 calibrate_urdf_zero.py --pendant  # leaves torque alone: you jog with the teach pendant
+
+Every joint gets its torque back (holding where it is) at the end, on Ctrl-C, or on an error.
 
 Output: config/urdf_joint_calibration.yaml (path can be changed with --out)
 """
@@ -19,6 +22,7 @@ import argparse, math, os, threading, time
 import rclpy
 from rclpy.node import Node
 from sensor_msgs.msg import JointState
+from std_msgs.msg import String
 
 # driver name -> URDF name
 JOINT_MAP = [("joint1", "joint_1"), ("joint2", "joint_2"), ("joint3", "joint_3"),
@@ -58,7 +62,25 @@ class Listener(Node):
         super().__init__("urdf_zero_calibration")
         self.lock = threading.Lock()
         self.samples = []
+        self.status = ""
         self.create_subscription(JointState, "/joint_states", self.cb, 10)
+        self.create_subscription(String, "/arm_status", self.on_status, 10)
+        self.pub_limp = self.create_publisher(String, "/arm_limp_joint", 10)
+
+    def on_status(self, msg):
+        self.status = msg.data
+
+    def limp(self, names):
+        """names = "a,b,c" to make limp, "" = all torque back on. Waits for the driver to confirm."""
+        want = f"LIMP:{names}" if names else "READY"
+        for _ in range(3):
+            self.pub_limp.publish(String(data=names))
+            t0 = time.monotonic()
+            while time.monotonic() - t0 < 1.5:
+                if self.status == want:
+                    return True
+                time.sleep(0.05)
+        return False
 
     def cb(self, msg):
         with self.lock:
@@ -83,15 +105,41 @@ def ask(prompt):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=os.path.expanduser("~/Open-Manipulator-X-6/config/urdf_joint_calibration.yaml"))
+    ap.add_argument("--pendant", action="store_true", help="don't touch torque; jog with the teach pendant")
     args = ap.parse_args()
 
     rclpy.init()
     node = Listener()
     threading.Thread(target=rclpy.spin, args=(node,), daemon=True).start()
     time.sleep(1.0)
-    node.average()  # fails early if nothing is published
+    made_limp = False
+    try:
+        node.average()  # fails early if nothing is published
+        if not args.pendant:
+            if node.status.startswith("HAND_GUIDE"):
+                raise SystemExit("Hand-guide is on. Turn it off first (/arm_hand_guide false), then re-run.")
+            if node.status not in ("READY", "MOVING") and not node.status.startswith("LIMP:"):
+                raise SystemExit(f"/arm_status is '{node.status or 'nothing'}', not READY. "
+                                 "Enable torque first (/arm_enable true), then re-run.")
+            arm = ",".join(d for d, _ in JOINT_MAP)
+            print("All arm joints are about to go limp (the gripper keeps holding). SUPPORT THE ARM.")
+            ask("Hold the arm and press Enter... ")
+            made_limp = True  # set first, so torque is restored even if the driver half-responds
+            if not node.limp(arm):
+                raise SystemExit(f"The driver did not confirm limp (status '{node.status}').")
+            print("Limp.")
+        run(node, args)
+    except KeyboardInterrupt:
+        print("\nStopped.")
+    finally:
+        if made_limp:
+            print("Torque back on, holding where the arm is..."
+                  + (" done." if node.limp("") else " NOT CONFIRMED: check /arm_status!"))
+        node.destroy_node()
+        rclpy.shutdown()
 
-    print("Make the arm joints limp now (hand-guide on), and SUPPORT THE ARM.")
+
+def run(node, args):
     print(ZERO_POSE)
     ask("\nHold the arm in that pose and press Enter... ")
     zero = node.average(1.0)
@@ -116,7 +164,8 @@ def main():
         # against the measured limits by visiting one end stop (not for joint1: cable-limited).
         k = 0
         if d != "joint1":
-            print("   Now move it slowly to EITHER end stop (gently, no forcing).")
+            print("   Now move it slowly to EITHER end stop (gently, no forcing)."
+                  + (" With the pendant, stop a few degrees short of it." if args.pendant else ""))
             if ask("   Enter at the stop (s: skip this check) ") != "s":
                 end = node.average()[d]
                 lo, hi = MEASURED_LIMITS_DEG[d]
@@ -147,9 +196,6 @@ def main():
     with open(args.out, "w") as f:
         f.write("\n".join(lines) + "\n")
     print(f"\nSaved {args.out}")
-    print("Turn hand-guide off again so the arm holds its pose.")
-    node.destroy_node()
-    rclpy.shutdown()
 
 
 if __name__ == "__main__":

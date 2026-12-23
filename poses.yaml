@@ -354,4 +354,22 @@ poses:
     - 1.49103
     - -3.03728
     saved: '2026-12-15T20:30:47'
+  urdf_zero:
+    names:
+    - joint1
+    - joint2
+    - joint3
+    - joint4
+    - joint5
+    - wrist_rotate
+    - gripper
+    positions:
+    - -0.05369
+    - -1.61528
+    - -0.0046
+    - 2.22734
+    - -0.11658
+    - 1.59841
+    - -3.14159
+    saved: '2026-12-23T11:13:33'
 gripper_open: -2.74736
